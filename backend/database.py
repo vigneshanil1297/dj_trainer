@@ -66,6 +66,7 @@ def init_db():
             conn.commit()
         except Exception:
             pass
+    repair_legacy_rows()
 
 
 @contextmanager
@@ -111,42 +112,115 @@ def get_progress(lesson_id: int) -> dict | None:
         return dict(row) if row else None
 
 
-def upsert_progress(lesson_id: int, score: int, stars: int):
+XP_MULTIPLIER = {3: 1.0, 2: 0.75, 1: 0.5, 0: 0.1}
+REPLAY_XP_SHARE = 0.05  # practice XP for a replay that doesn't beat your best
+
+
+def xp_for_attempt(base_xp: int, stars: int, prev_best_stars: int | None) -> int:
+    """XP pays out per mastery tier once; replays that don't improve earn a token amount.
+
+    prev_best_stars is None when the lesson has never been attempted.
+    """
+    earned_now = base_xp * XP_MULTIPLIER[stars]
+    if prev_best_stars is None:
+        return int(round(earned_now))
+    already = base_xp * XP_MULTIPLIER[prev_best_stars]
+    if earned_now > already:
+        return int(round(earned_now - already))
+    return int(round(base_xp * REPLAY_XP_SHARE))
+
+
+def _next_streak(conn, today: str) -> int:
+    row = conn.execute("SELECT streak_days, last_active FROM user_stats WHERE id = 1").fetchone()
+    last = (row["last_active"] or "")[:10]
+    if last == today:
+        return max(1, row["streak_days"] or 0)
+    yesterday = conn.execute("SELECT date(?, '-1 day')", (today,)).fetchone()[0]
+    if last == yesterday:
+        return (row["streak_days"] or 0) + 1
+    return 1
+
+
+def record_attempt(lesson_id: int, score: int, stars: int, base_xp: int,
+                   practice_seconds: float = 0, feedback: list | None = None,
+                   today: str | None = None) -> dict:
+    """Persist one finished challenge: progress, attempt log, XP, streak, practice time.
+
+    Returns {"xp_earned", "total_xp", "level", "streak_days", "best_stars", "improved"}.
+    """
+    import json
     with get_db() as conn:
+        today = today or conn.execute("SELECT date('now', 'localtime')").fetchone()[0]
         existing = conn.execute(
-            "SELECT best_score, attempts, stars FROM user_progress WHERE lesson_id = ?",
-            (lesson_id,),
+            "SELECT best_score, stars FROM user_progress WHERE lesson_id = ?", (lesson_id,)
         ).fetchone()
+        prev_stars = (existing["stars"] or 0) if existing else None
+        xp = xp_for_attempt(base_xp, stars, prev_stars)
+
         if existing:
             best = max(existing["best_score"], score)
-            best_stars = max(existing["stars"] if existing["stars"] else 0, stars)
+            best_stars = max(prev_stars, stars)
             conn.execute(
-                """UPDATE user_progress SET best_score=?, stars=?, attempts=attempts+1,
-                   completed=?, completed_at=CASE WHEN ? > 0 THEN datetime('now') ELSE completed_at END
+                """UPDATE user_progress SET best_score=?, stars=?, attempts=attempts+1, completed=?,
+                   completed_at=CASE WHEN completed_at IS NULL AND ? > 0 THEN datetime('now')
+                                     ELSE completed_at END
                    WHERE lesson_id=?""",
                 (best, best_stars, 1 if best_stars > 0 else 0, stars, lesson_id),
             )
         else:
+            best_stars = stars
             conn.execute(
                 """INSERT INTO user_progress (lesson_id, completed, best_score, attempts, stars, completed_at)
-                   VALUES (?, ?, ?, 1, ?, ?)""",
-                (lesson_id, 1 if stars > 0 else 0, score, stars, "datetime('now')" if stars > 0 else None),
+                   VALUES (?, ?, ?, 1, ?, CASE WHEN ? > 0 THEN datetime('now') END)""",
+                (lesson_id, 1 if stars > 0 else 0, score, stars, stars),
             )
 
+        conn.execute(
+            "INSERT INTO challenge_attempts (lesson_id, score, stars, xp_earned, feedback) VALUES (?, ?, ?, ?, ?)",
+            (lesson_id, score, stars, xp, json.dumps(feedback or [])),
+        )
 
-def add_xp(amount: int) -> dict:
+        streak = _next_streak(conn, today)
+        conn.execute(
+            """UPDATE user_stats SET total_xp = total_xp + ?, streak_days = ?, last_active = ?,
+               total_practice_seconds = total_practice_seconds + ? WHERE id = 1""",
+            (xp, streak, today, int(round(practice_seconds))),
+        )
+        row = dict(conn.execute("SELECT * FROM user_stats WHERE id = 1").fetchone())
+        level = max(1, row["total_xp"] // 500 + 1)
+        if level != row["level"]:
+            conn.execute("UPDATE user_stats SET level = ? WHERE id = 1", (level,))
+        return {
+            "xp_earned": xp,
+            "total_xp": row["total_xp"],
+            "level": level,
+            "streak_days": streak,
+            "best_stars": best_stars,
+            "improved": prev_stars is None or stars > prev_stars,
+        }
+
+
+def save_mappings_bulk(mappings: dict[str, dict], overwrite: bool = False) -> int:
+    """Insert many mappings. Without overwrite, existing control names are kept. Returns rows written."""
+    verb = "INSERT OR REPLACE" if overwrite else "INSERT OR IGNORE"
+    written = 0
+    with get_db() as conn:
+        for name, m in mappings.items():
+            cur = conn.execute(
+                f"""{verb} INTO midi_mappings (control_name, midi_channel, midi_type, midi_number, midi_value)
+                    VALUES (?, ?, ?, ?, ?)""",
+                (name, m["midi_channel"], m["midi_type"], m["midi_number"], m.get("midi_value")),
+            )
+            written += cur.rowcount
+    return written
+
+
+def repair_legacy_rows():
+    """Fix rows written by older versions (literal "datetime('now')" in completed_at)."""
     with get_db() as conn:
         conn.execute(
-            "UPDATE user_stats SET total_xp = total_xp + ?, last_active = datetime('now') WHERE id = 1",
-            (amount,),
+            "UPDATE user_progress SET completed_at = NULL WHERE completed_at = 'datetime(''now'')'"
         )
-        row = conn.execute("SELECT * FROM user_stats WHERE id = 1").fetchone()
-        stats = dict(row)
-        new_level = max(1, stats["total_xp"] // 500 + 1)
-        if new_level != stats["level"]:
-            conn.execute("UPDATE user_stats SET level = ? WHERE id = 1", (new_level,))
-            stats["level"] = new_level
-        return stats
 
 
 def get_stats() -> dict:

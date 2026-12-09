@@ -548,11 +548,13 @@ LESSONS = [
                     "condition": "reaches_maximum",
                     "weight": 1.0,
                     "required": True,
+                    "timing": {"grid": "bar", "tolerance": 0.5},
                 },
             ],
             "hints": [
                 "Setup: push crossfader to full left first — timer starts when you do",
                 "Then snap it all the way right in one fast motion",
+                "Timing: with Serato's MIDI clock running, land the cut on the first beat of a bar for full marks",
             ],
         },
     },
@@ -758,6 +760,7 @@ LESSONS = [
                     "condition": "reaches_minimum",
                     "weight": 0.45,
                     "required": True,
+                    "timing": {"grid": "bar", "tolerance": 0.5},
                 },
                 {
                     "id": "restore_deck2_bass",
@@ -782,6 +785,7 @@ LESSONS = [
                 "Setup: Kill Deck 2 bass first — timer starts once it's killed",
                 "Then cut Deck 1's Low EQ and restore Deck 2's at the same time",
                 "Move the crossfader right during or just before the swap",
+                "Timing: with Serato's MIDI clock running, make the bass kill on the first beat of a bar",
             ],
         },
     },
@@ -910,6 +914,7 @@ LESSONS = [
                     "after": "start_blend",
                     "weight": 0.25,
                     "required": True,
+                    "timing": {"grid": "bar", "tolerance": 0.5},
                 },
                 {
                     "id": "restore_bass",
@@ -935,6 +940,7 @@ LESSONS = [
                 "Then slowly blend the crossfader to center",
                 "Swap the bass when you reach center",
                 "Open the filter as Deck 2 takes over",
+                "Timing: with Serato's MIDI clock running, the bass swap should land on the first beat of a bar",
             ],
         },
     },
@@ -1910,7 +1916,7 @@ LESSONS = [
                     "description": "Crossfader to center (blend)",
                     "control": "crossfader",
                     "condition": "at_center",
-                    "weight": 0.15,
+                    "weight": 0.1,
                     "required": True,
                 },
                 {
@@ -1920,7 +1926,7 @@ LESSONS = [
                     "condition": "at_center",
                     "after": "blend_center",
                     "order_deduction": 15,
-                    "weight": 0.15,
+                    "weight": 0.1,
                     "required": True,
                 },
                 {
@@ -2135,7 +2141,7 @@ LESSONS = [
         ],
         "challenge": {
             "type": "technique",
-            "duration": 90,
+            "duration": 120,
             "description": "Long structured blend — bass → mid → HI cascade",
             "setup": [
                 {
@@ -2212,6 +2218,7 @@ LESSONS = [
                     "order_deduction": 10,
                     "weight": 0.2,
                     "required": True,
+                    "min_beats_after": {"criterion": "blend_center", "beats": 128},
                 },
             ],
             "penalties": [
@@ -2221,12 +2228,14 @@ LESSONS = [
                     "control": "crossfader",
                     "condition": "reaches_maximum",
                     "deduction": 20,
+                    "before": "bass_restore_d2",
                 },
             ],
             "hints": [
                 "Swap one band at a time — bass → mid → HI",
                 "Each band swap is a phrase boundary in real DJing",
                 "Don't rush — long transitions reward patience",
+                "Pacing: take at least 32 bars (128 beats) from the first blend move to the final crossfader push",
             ],
         },
     },
@@ -2286,6 +2295,7 @@ LESSONS = [
                     "condition": "at_center",
                     "weight": 0.3,
                     "required": True,
+                    "timing": {"grid": "bar", "tolerance": 0.5},
                 },
                 {
                     "id": "d1_filter_open",
@@ -2313,6 +2323,7 @@ LESSONS = [
                     "after": "cf_center",
                     "weight": 0.15,
                     "required": True,
+                    "mode": "state",
                 },
                 {
                     "id": "d2_low_ok",
@@ -2322,6 +2333,7 @@ LESSONS = [
                     "after": "cf_center",
                     "weight": 0.15,
                     "required": True,
+                    "mode": "state",
                 },
             ],
             "penalties": [
@@ -2344,6 +2356,7 @@ LESSONS = [
                 "Both decks must be audible at the drop — no bass kill",
                 "Crossfader at center, filters fully open, bass at center",
                 "Time it to the actual drop — no preview moves",
+                "Timing: with Serato's MIDI clock running, hit center on the first beat of a bar — that's the drop",
             ],
         },
     },
@@ -2531,6 +2544,7 @@ LESSONS = [
                     "order_deduction": 10,
                     "weight": 0.08,
                     "required": True,
+                    "mode": "state",
                 },
                 {
                     "id": "t2_blend",

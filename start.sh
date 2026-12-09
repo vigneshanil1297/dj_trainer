@@ -20,7 +20,7 @@ echo "  Installing Python dependencies…"
 pip install -q -r requirements.txt
 
 echo "  Starting backend on http://localhost:8000"
-uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload &
+uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload &
 BACKEND_PID=$!
 
 # ── Frontend ──────────────────────────────────────────────────────────────────
