@@ -190,6 +190,19 @@ export default function ControllerSetup() {
     loadMappings()
   }, [])
 
+  // Leaving the page mid-mapping must disarm the backend, or it keeps capturing MIDI.
+  useEffect(() => () => send({ type: 'cancel_mapping' }), [send])
+
+  const loadPreset = (overwrite) => {
+    fetch('/api/mappings/preset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ overwrite }),
+    })
+      .then(() => loadMappings())
+      .catch(() => {})
+  }
+
   useEffect(() => {
     return on('mapping_collecting', (d) => {
       setCollecting(true)
@@ -312,7 +325,18 @@ export default function ControllerSetup() {
             {deviceConnected ? deviceName || 'Controller connected' : 'No controller detected'}
           </span>
         </div>
-        <span className="text-sm text-muted">{mappedCount}/{CONTROLS.length} mapped</span>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-muted">{mappedCount}/{CONTROLS.length} mapped</span>
+          <button className="btn-secondary text-xs" onClick={() => loadPreset(false)}
+                  title="Fill unmapped controls from the built-in DJ-202 profile">
+            Fill from DJ-202 defaults
+          </button>
+          <button className="btn-secondary text-xs"
+                  onClick={() => window.confirm('Replace your mappings for preset controls with the DJ-202 defaults?') && loadPreset(true)}
+                  title="Replace every preset control with the built-in DJ-202 profile">
+            Reset to defaults
+          </button>
+        </div>
       </div>
 
       {!deviceConnected && (

@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
-import { useParams, useNavigate, Link } from 'react-router-dom'
+import { useParams, Link } from 'react-router-dom'
 import { useWs } from '../hooks/useWebSocket'
 
 function Stars({ count, big = false }) {
@@ -42,57 +42,134 @@ function SetupRow({ criterion, met }) {
   )
 }
 
-// Calibration challenge: step through controls one by one
-function CalibrationChallenge({ lesson, onComplete }) {
+// Calibration challenge. The DJ-202 preset is seeded on first run, so the default
+// path only asks for the controls lessons need that the preset can't cover.
+function CalibrationChallenge({ lesson }) {
   const { send, on } = useWs()
-  const [steps] = useState(lesson.challenge.steps || [])
+  const allSteps = lesson.challenge.steps || []
+  const [status, setStatus] = useState(null) // /api/mappings/status
+  const [mode, setMode] = useState(null) // null (choosing) | 'missing' | 'full'
+  const [steps, setSteps] = useState([])
   const [currentStep, setCurrentStep] = useState(0)
   const [collecting, setCollecting] = useState(false)
   const [collectPct, setCollectPct] = useState(0)
   const [lastDetected, setLastDetected] = useState(null)
+  const [finishing, setFinishing] = useState(false)
+  const [missingAfter, setMissingAfter] = useState(null)
   const [done, setDone] = useState(false)
 
+  const refreshStatus = useCallback(
+    () => fetch('/api/mappings/status').then((r) => r.json()).then((s) => { setStatus(s); return s }),
+    [],
+  )
+  useEffect(() => { refreshStatus() }, [refreshStatus])
+
+  const begin = (which, missing = status?.missing || []) => {
+    const list = which === 'full' ? allSteps : allSteps.filter((s) => missing.includes(s.control))
+    setSteps(list)
+    setCurrentStep(0)
+    setMissingAfter(null)
+    setMode(which)
+    if (list.length === 0) finish()
+  }
+
+  const finish = useCallback(() => {
+    setFinishing(true)
+    send({ type: 'cancel_mapping' })
+    send({ type: 'complete_calibration' })
+  }, [send])
+
+  // Arm mapping for the current step; always disarm on unmount so the backend
+  // never keeps swallowing MIDI into a mapping nobody is watching.
   useEffect(() => {
+    if (!mode || finishing) return
     if (currentStep < steps.length) {
       setCollecting(false)
       setCollectPct(0)
       send({ type: 'start_mapping', control_name: steps[currentStep].control })
+    } else if (steps.length > 0) {
+      finish()
     }
-  }, [currentStep])
+  }, [mode, currentStep, steps, finishing, send, finish])
+  useEffect(() => () => send({ type: 'cancel_mapping' }), [send])
 
-  useEffect(() => {
-    return on('mapping_collecting', (d) => {
-      setCollecting(true)
-      setCollectPct(Math.min(100, (d.elapsed / d.window) * 100))
-    })
-  }, [on])
+  useEffect(() => on('mapping_collecting', (d) => {
+    setCollecting(true)
+    setCollectPct(Math.min(100, (d.elapsed / d.window) * 100))
+  }), [on])
 
-  useEffect(() => {
-    return on('mapping_detected', (d) => {
-      setLastDetected(d)
-      setCollecting(false)
-      setCollectPct(100)
-      setTimeout(() => {
-        const next = currentStep + 1
-        if (next >= steps.length) {
-          setDone(true)
-          send({ type: 'mark_explored', lesson_id: lesson.id, xp_reward: lesson.xp_reward })
-        } else {
-          setCurrentStep(next)
-        }
-      }, 800)
-    })
-  }, [on, currentStep, steps.length])
+  useEffect(() => on('mapping_detected', (d) => {
+    setLastDetected(d)
+    setCollecting(false)
+    setCollectPct(100)
+    setTimeout(() => setCurrentStep((s) => s + 1), 800)
+  }), [on])
+
+  useEffect(() => on('calibration_incomplete', (d) => {
+    setFinishing(false)
+    setMissingAfter(d.missing)
+    setMode(null)
+  }), [on])
+
+  useEffect(() => on('challenge_complete', (d) => {
+    if (d.lesson_id === lesson.id) setDone(true)
+  }), [on, lesson.id])
+
+  const skip = () => {
+    send({ type: 'cancel_mapping' })
+    setCurrentStep((s) => s + 1)
+  }
 
   if (done) {
     return (
       <div className="text-center py-12 space-y-6">
-        <div className="text-6xl">🎛️</div>
-        <h2 className="text-2xl font-bold text-ink">Controller Mapped!</h2>
-        <p className="text-muted">All controls identified. The app can now track your technique.</p>
+        <h2 className="text-2xl font-bold text-ink">Controller ready</h2>
+        <p className="text-muted">Every control the lessons use is mapped. You can remap anything later in Setup.</p>
         <Link to="/lessons" className="btn-primary inline-block">Continue to Lessons →</Link>
       </div>
     )
+  }
+
+  if (!status) return <p className="text-center text-muted py-12">Checking your mappings…</p>
+
+  if (!mode) {
+    const missing = missingAfter || status.missing
+    return (
+      <div className="max-w-xl mx-auto space-y-6">
+        {missingAfter && (
+          <div className="criterion-violation">
+            <span className="text-sm flex-1">
+              Still unmapped: {missingAfter.join(', ')}. Lessons need these.
+            </span>
+          </div>
+        )}
+        <div className="card space-y-4">
+          <p className="eyebrow">Recommended</p>
+          <h2 className="text-xl font-bold text-ink">Use the {status.preset_name} defaults</h2>
+          <p className="text-sm text-muted">
+            Most controls are already mapped from a known-good DJ-202 profile.
+            {missing.length > 0
+              ? ` You'll map the ${missing.length} remaining control${missing.length > 1 ? 's' : ''} the lessons need.`
+              : ' Nothing left to map.'}
+          </p>
+          <button className="btn-primary w-full" onClick={() => refreshStatus().then((s) => begin('missing', s.missing))}>
+            {missing.length > 0 ? `Map ${missing.length} remaining control${missing.length > 1 ? 's' : ''}` : 'Finish setup'}
+          </button>
+        </div>
+        <div className="card space-y-3">
+          <h2 className="font-semibold text-ink">Full calibration</h2>
+          <p className="text-sm text-muted">
+            Walk through all {allSteps.length} controls. Use this if your controller is in a different mode
+            or the defaults don't respond. Any step can be skipped.
+          </p>
+          <button className="btn-secondary w-full" onClick={() => begin('full')}>Calibrate everything</button>
+        </div>
+      </div>
+    )
+  }
+
+  if (finishing || currentStep >= steps.length) {
+    return <p className="text-center text-muted py-12">Checking your mappings…</p>
   }
 
   const step = steps[currentStep]
@@ -102,10 +179,7 @@ function CalibrationChallenge({ lesson, onComplete }) {
       <div className="text-center">
         <p className="text-muted text-sm mb-2">Control {currentStep + 1} of {steps.length}</p>
         <div className="w-full bg-border rounded-full h-2 mb-1">
-          <div
-            className="bg-primary h-2 rounded-full transition-all"
-            style={{ width: `${(currentStep / steps.length) * 100}%` }}
-          />
+          <div className="bg-primary h-2 rounded-full transition-all" style={{ width: `${(currentStep / steps.length) * 100}%` }} />
         </div>
       </div>
 
@@ -128,12 +202,8 @@ function CalibrationChallenge({ lesson, onComplete }) {
             <span className="text-muted font-mono">{Math.round(collectPct)}%</span>
           </div>
           <div className="h-2 bg-border rounded-full overflow-hidden">
-            <div
-              className="h-2 bg-warning rounded-full transition-all duration-200"
-              style={{ width: `${collectPct}%` }}
-            />
+            <div className="h-2 bg-warning rounded-full transition-all duration-200" style={{ width: `${collectPct}%` }} />
           </div>
-          <p className="text-xs text-muted">Keep going until the bar fills</p>
         </div>
       )}
 
@@ -149,9 +219,10 @@ function CalibrationChallenge({ lesson, onComplete }) {
         </div>
       )}
 
-      {!collecting && collectPct === 0 && (
-        <p className="text-center text-muted text-sm">Waiting for MIDI input…</p>
-      )}
+      <div className="flex items-center justify-between">
+        <p className="text-muted text-sm">{collecting ? '' : 'Waiting for MIDI input…'}</p>
+        <button className="btn-secondary text-sm" onClick={skip}>Skip this control</button>
+      </div>
     </div>
   )
 }
@@ -159,7 +230,6 @@ function CalibrationChallenge({ lesson, onComplete }) {
 // Main technique challenge
 export default function PracticeMode() {
   const { id } = useParams()
-  const navigate = useNavigate()
   const { send, on } = useWs()
   const [lesson, setLesson] = useState(null)
   const [nextLesson, setNextLesson] = useState(null)
@@ -174,24 +244,66 @@ export default function PracticeMode() {
   const [recentEvents, setRecentEvents] = useState([])
   const [violationFlash, setViolationFlash] = useState(null)
   const [clockState, setClockState] = useState({ is_playing: false, bpm: null, beat: 1 })
+  const [error, setError] = useState(null)
   const timerRef = useRef(null)
   const violationTimerRef = useRef(null)
 
+  const refreshNext = useCallback(() => {
+    fetch('/api/lessons')
+      .then((r) => r.json())
+      .then((all) => {
+        const sorted = all.sort((a, b) => a.id - b.id)
+        setNextLesson(sorted.find((l) => l.id > parseInt(id) && !l.locked) || null)
+      })
+      .catch(() => setNextLesson(null))
+  }, [id])
+
   useEffect(() => {
+    setPhase('ready')
+    setResult(null)
+    setError(null)
     fetch(`/api/lessons/${id}`)
       .then((r) => r.json())
       .then((l) => {
         setLesson(l)
-        fetch('/api/lessons')
-          .then((r) => r.json())
-          .then((all) => {
-            const sorted = all.sort((a, b) => a.id - b.id)
-            const next = sorted.find((lesson) => lesson.id > l.id) || null
-            setNextLesson(next)
-          })
-          .catch(() => setNextLesson(null))
+        refreshNext()
+        // Resume a challenge already running for this lesson (e.g. after leaving overlay mode).
+        send({ type: 'get_active_challenge' })
       })
-  }, [id])
+  }, [id, refreshNext, send])
+
+  useEffect(() => {
+    return on('challenge_state', (d) => {
+      const c = d.challenge
+      if (!c || c.lesson_id !== parseInt(id)) return
+      setCriteria(c.criteria || [])
+      setCriteriaStatus(c.criteria_status || {})
+      setSetupCriteria(c.setup_criteria || [])
+      setSetupStatus(c.setup_status || {})
+      if (c.phase === 'active') {
+        setTimeLeft(Math.ceil(c.time_left ?? c.duration))
+        setPhase('active')
+      } else {
+        setPhase('setup')
+      }
+    })
+  }, [on, id])
+
+  useEffect(() => {
+    return on('challenge_error', (d) => {
+      if (d.lesson_id !== parseInt(id)) return
+      setError(d.error)
+      setPhase('ready')
+    })
+  }, [on, id])
+
+  useEffect(() => {
+    return on('challenge_aborted', (d) => {
+      if (d.lesson_id !== parseInt(id)) return
+      clearInterval(timerRef.current)
+      setPhase('ready')
+    })
+  }, [on, id])
 
   // Listen for clock state
   useEffect(() => {
@@ -200,10 +312,7 @@ export default function PracticeMode() {
 
   const startChallenge = useCallback(() => {
     if (!lesson) return
-    if (lesson.challenge?.type === 'exploration') {
-      setPhase('exploration')
-      return
-    }
+    setError(null)
     const crit = lesson.challenge?.criteria || []
     const setup = lesson.challenge?.setup || []
     setCriteria(crit)
@@ -282,8 +391,9 @@ export default function PracticeMode() {
       clearInterval(timerRef.current)
       setResult(d)
       setPhase('complete')
+      refreshNext()
     })
-  }, [on, id])
+  }, [on, id, refreshNext])
 
   useEffect(() => {
     return on('midi_event', (d) => {
@@ -296,7 +406,6 @@ export default function PracticeMode() {
   if (!lesson) return <div className="text-center text-muted py-20">Loading…</div>
 
   const isCalibration = lesson.challenge?.type === 'calibration'
-  const isExploration = lesson.challenge?.type === 'exploration'
   const duration = lesson.challenge?.duration || 60
   const timerPct = timeLeft !== null ? (timeLeft / duration) * 100 : 100
 
@@ -333,35 +442,7 @@ export default function PracticeMode() {
           <h1 className="text-2xl font-bold text-ink">{lesson.title}</h1>
           <p className="text-muted">Controller calibration — move each control when prompted</p>
         </div>
-        <CalibrationChallenge lesson={lesson} onComplete={() => navigate('/lessons')} />
-      </div>
-    )
-  }
-
-  // ── EXPLORATION ──────────────────────────────────────────────────────────────
-  if (isExploration || phase === 'exploration') {
-    return (
-      <div className="max-w-3xl mx-auto space-y-6 animate-slide-in">
-        <Link to={`/lessons/${id}`} className="text-muted hover:text-ink text-sm flex items-center gap-2">
-          ← Back to Lesson
-        </Link>
-        <div className="card text-center py-12 space-y-6">
-          <div className="text-5xl">📖</div>
-          <h2 className="text-xl font-bold text-ink">{lesson.title}</h2>
-          <p className="text-ink2 max-w-sm mx-auto">{lesson.challenge?.description}</p>
-          {lesson.challenge?.hints?.map((h, i) => (
-            <p key={i} className="text-sm text-muted">{h}</p>
-          ))}
-          <button
-            className="btn-primary"
-            onClick={() => {
-              send({ type: 'mark_explored', lesson_id: lesson.id, xp_reward: lesson.xp_reward })
-              setTimeout(() => navigate('/lessons'), 1000)
-            }}
-          >
-            I've practised this → Mark Complete
-          </button>
-        </div>
+        <CalibrationChallenge lesson={lesson} />
       </div>
     )
   }
@@ -402,9 +483,17 @@ export default function PracticeMode() {
             <span>⚡ up to {lesson.xp_reward} XP</span>
           </div>
 
-          <button className="btn-primary text-lg px-10 py-4" onClick={startChallenge}>
-            {hasSetup ? 'Get in Position' : 'Start Challenge'}
-          </button>
+          {error && <p className="text-sm text-secondary">{error}</p>}
+          {lesson.locked ? (
+            <div className="space-y-3">
+              <p className="text-sm text-muted">Locked — earn a star on the prerequisite lessons first.</p>
+              <Link to="/lessons" className="btn-secondary inline-block">Back to the tree</Link>
+            </div>
+          ) : (
+            <button className="btn-primary text-lg px-10 py-4" onClick={startChallenge}>
+              {hasSetup ? 'Get in Position' : 'Start Challenge'}
+            </button>
+          )}
         </div>
       </div>
     )
@@ -463,7 +552,7 @@ export default function PracticeMode() {
 
         <button
           className="btn-secondary w-full text-sm"
-          onClick={() => send({ type: 'end_challenge' })}
+          onClick={() => send({ type: 'abort_challenge' })}
         >
           Cancel
         </button>
@@ -485,7 +574,7 @@ export default function PracticeMode() {
             <div className="flex items-center gap-3">
               <ClockBadge />
               <span className={`font-mono font-bold ${timeLeft <= 10 ? 'text-secondary' : 'text-ink'}`}>
-                {timeLeft}s
+                {timeLeft > 0 ? `${timeLeft}s` : 'Scoring…'}
               </span>
             </div>
           </div>
@@ -583,6 +672,7 @@ export default function PracticeMode() {
             <div>
               <p className="text-muted text-sm">XP Earned</p>
               <p className="text-3xl font-bold text-primary">+{result.xp_earned}</p>
+              {result.improved === false && <p className="text-xs text-muted">practice XP — beat your best for more</p>}
             </div>
           </div>
         </div>
@@ -604,7 +694,14 @@ export default function PracticeMode() {
                 }
               >
                 <span>{f.is_violation ? '⚠' : f.met ? '✓' : '✗'}</span>
-                <span className="text-sm flex-1">{f.description}</span>
+                <span className="text-sm flex-1">
+                  {f.description}
+                  {f.timing && <span className="block text-xs opacity-70">{f.timing.note}</span>}
+                  {f.pacing && <span className="block text-xs opacity-70">Pacing: {f.pacing.note}</span>}
+                </span>
+                {f.credit !== undefined && f.met && f.credit < 1 && (
+                  <span className="text-xs font-mono">{Math.round(f.credit * 100)}% credit</span>
+                )}
                 {f.is_violation && (
                   <span className="text-xs font-mono font-bold">-{f.deduction}pts</span>
                 )}

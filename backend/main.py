@@ -280,7 +280,8 @@ def _score_event(event: dict):
     for c in s.process_event(event, clock=clock_listener.get_position()):
         emit({"type": "criterion_met", "criterion_id": c["id"], "description": c["description"]})
     for v in s.drain_violations():
-        emit({"type": "violation", "description": v["description"], "deduction": v["deduction"]})
+        emit({"type": "violation", "description": v["description"], "deduction": v["deduction"],
+              "control": v.get("control")})
     if s.is_complete():
         return "complete"
     if s.is_timed_out(_duration(lid)):
@@ -405,7 +406,7 @@ async def ticker():
                     s.tick()
                     for v in s.drain_violations():
                         emit({"type": "violation", "description": v["description"],
-                              "deduction": v["deduction"]})
+                              "deduction": v["deduction"], "control": v.get("control")})
                     if s.is_timed_out(_duration(active_challenge_lesson_id)):
                         timed_out = True
             if timed_out:

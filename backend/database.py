@@ -5,13 +5,15 @@ from contextlib import contextmanager
 
 
 def _get_db_path() -> str:
-    # When frozen by PyInstaller, __file__ is inside read-only bundle — use user data dir instead
+    # Explicit override wins (tests, debugging a packaged build against a scratch DB).
+    if os.environ.get('DJ_TRAINER_DB'):
+        return os.environ['DJ_TRAINER_DB']
+    # Frozen by PyInstaller: __file__ is inside a read-only bundle — use the user data dir.
     if getattr(sys, 'frozen', False):
         data_dir = os.path.join(os.path.expanduser('~'), 'Library', 'Application Support', 'DJ Trainer')
         os.makedirs(data_dir, exist_ok=True)
         return os.path.join(data_dir, 'dj_trainer.db')
-    # Dev: use DJ_TRAINER_DB env var if set, else alongside this file
-    return os.environ.get('DJ_TRAINER_DB', os.path.join(os.path.dirname(__file__), 'dj_trainer.db'))
+    return os.path.join(os.path.dirname(__file__), 'dj_trainer.db')
 
 
 DB_PATH = _get_db_path()

@@ -24,6 +24,8 @@ hiddenimports += [
     'backend.clock_listener',
     'backend.scoring',
     'backend.lessons_data',
+    'backend.mapping',
+    'backend.presets',
     # uvicorn explicit
     'uvicorn.lifespan.on',
     'uvicorn.logging',

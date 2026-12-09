@@ -2,8 +2,8 @@ const api = window.electronAPI
 
 export default function WindowControls({ isOverlay, onToggleOverlay, dark }) {
   const handleOverlay = async () => {
-    if (!api) return
-    await api.toggleOverlay(!isOverlay)
+    // In a plain browser (dev / demos) there's no window to resize — just switch views.
+    if (api) await api.toggleOverlay(!isOverlay)
     onToggleOverlay(!isOverlay)
   }
 

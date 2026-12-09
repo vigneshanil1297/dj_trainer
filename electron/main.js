@@ -2,9 +2,12 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, session } = require('electron
 const { spawn } = require('child_process')
 const path = require('path')
 const http = require('http')
+const net = require('net')
 const { autoUpdater } = require('electron-updater')
 
-const PORT = parseInt(process.env.DJ_TRAINER_PORT || '8000', 10)
+const PREFERRED_PORT = parseInt(process.env.DJ_TRAINER_PORT || '8000', 10)
+let PORT = PREFERRED_PORT
+let quitting = false
 const isDev = process.env.NODE_ENV === 'development'
 
 let backendProcess = null
@@ -24,6 +27,24 @@ function getFrontendDistPath() {
   return path.join(__dirname, '..', 'frontend', 'dist')
 }
 
+// Port 8000 is popular (dev servers, other apps). If it's taken, the window would
+// silently talk to whatever owns it — so take the first free port instead.
+function portFree(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer()
+    srv.once('error', () => resolve(false))
+    srv.once('listening', () => srv.close(() => resolve(true)))
+    srv.listen(port, '127.0.0.1')
+  })
+}
+
+async function findFreePort(start) {
+  for (let p = start; p < start + 50; p++) {
+    if (await portFree(p)) return p
+  }
+  throw new Error(`No free port in ${start}-${start + 49}`)
+}
+
 function startBackend() {
   const backendPath = getBackendPath()
   const frontendPath = getFrontendDistPath()
@@ -39,7 +60,24 @@ function startBackend() {
 
   backendProcess.stdout.on('data', (d) => process.stdout.write('[backend] ' + d))
   backendProcess.stderr.on('data', (d) => process.stderr.write('[backend] ' + d))
-  backendProcess.on('exit', (code) => console.log(`[backend] exited ${code}`))
+  backendProcess.on('exit', (code, signal) => {
+    console.log(`[backend] exited ${code ?? signal}`)
+    backendProcess = null
+    if (quitting) return
+    dialog.showMessageBox({
+      type: 'error',
+      title: 'DJ Trainer',
+      message: 'The DJ Trainer engine stopped unexpectedly.',
+      detail: 'Restart it to keep practising. If this keeps happening, run debug-app.sh to see the log.',
+      buttons: ['Restart engine', 'Quit'],
+      defaultId: 0,
+    }).then(async ({ response }) => {
+      if (response !== 0) return app.quit()
+      startBackend()
+      await waitForBackend()
+      if (mainWindow) mainWindow.reload()
+    })
+  })
 }
 
 function waitForBackend(timeout = 30000) {
@@ -144,6 +182,7 @@ process.on('unhandledRejection', (reason) => {
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   await session.defaultSession.clearCache()
+  PORT = await findFreePort(PREFERRED_PORT)
   startBackend()
   console.log('Waiting for backend on port', PORT, '...')
   await waitForBackend()
@@ -157,11 +196,13 @@ app.whenReady().then(async () => {
   })
 }).catch((err) => {
   console.error('Startup failed:', err)
+  quitting = true
   if (backendProcess) backendProcess.kill()
   app.quit()
 })
 
 function killBackend() {
+  quitting = true
   if (backendProcess) {
     backendProcess.kill()
     backendProcess = null
@@ -175,4 +216,7 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('before-quit', killBackend)
+app.on('before-quit', () => {
+  quitting = true
+  killBackend()
+})

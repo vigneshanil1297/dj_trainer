@@ -164,7 +164,7 @@ class ChallengeSession:
             if any(v["id"] == pid for v in self.violations):
                 continue
             if self._evaluate(penalty, value, prev):
-                self._add_violation(pid, penalty["description"], penalty.get("deduction", 10))
+                self._add_violation(pid, penalty["description"], penalty.get("deduction", 10), control_name)
 
         self._flush_pending(now, control_name, value)
 
@@ -216,7 +216,7 @@ class ChallengeSession:
     def _order_violation(self, criterion: dict):
         self.order_violations.add(criterion["id"])
         self._add_violation(f"order_{criterion['id']}", f"Out of order: {criterion['description']}",
-                            criterion["order_deduction"])
+                            criterion["order_deduction"], criterion.get("control"))
 
     def _flush_pending(self, now: float, control_name: str | None = None, value: int | None = None,
                        final: bool = False):
@@ -238,8 +238,9 @@ class ChallengeSession:
         """Settle pending checks; call once when the challenge ends."""
         self._flush_pending(time.time() if now is None else now, final=True)
 
-    def _add_violation(self, vid: str, description: str, deduction: int):
-        v = {"id": vid, "description": description, "deduction": deduction, "is_violation": True}
+    def _add_violation(self, vid: str, description: str, deduction: int, control: str | None = None):
+        v = {"id": vid, "description": description, "deduction": deduction, "is_violation": True,
+             "control": control}
         self.violations.append(v)
         self._new_violations.append(v)
         self.total_deduction = min(100, self.total_deduction + deduction)

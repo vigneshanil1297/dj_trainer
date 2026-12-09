@@ -1,6 +1,6 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { useState, useEffect } from 'react'
-import { WebSocketProvider } from './hooks/useWebSocket'
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { useState, useEffect, useRef } from 'react'
+import { WebSocketProvider, useWs } from './hooks/useWebSocket'
 import Navbar from './components/Navbar'
 import OverlayHUD from './components/OverlayHUD'
 import Dashboard from './components/Dashboard'
@@ -9,6 +9,20 @@ import LessonDetail from './components/LessonDetail'
 import PracticeMode from './components/PracticeMode'
 import MidiMonitor from './components/MidiMonitor'
 import ControllerSetup from './components/ControllerSetup'
+
+// Leaving a practice page abandons its challenge (not recorded). Toggling overlay
+// mode doesn't change the URL, so a challenge keeps running into the overlay.
+function ChallengeGuard() {
+  const { pathname } = useLocation()
+  const { send } = useWs()
+  const prev = useRef(pathname)
+  useEffect(() => {
+    const was = prev.current.match(/^\/practice\/(\d+)/)
+    if (was && pathname !== prev.current) send({ type: 'abort_challenge' })
+    prev.current = pathname
+  }, [pathname, send])
+  return null
+}
 
 export default function App() {
   const [isOverlay, setIsOverlay] = useState(false)
@@ -20,6 +34,7 @@ export default function App() {
   return (
     <WebSocketProvider>
       <BrowserRouter>
+        <ChallengeGuard />
         {isOverlay ? (
           <OverlayHUD isOverlay={isOverlay} onToggleOverlay={setIsOverlay} />
         ) : (

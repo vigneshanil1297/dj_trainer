@@ -11,7 +11,9 @@ export function WebSocketProvider({ children }) {
 
   const connect = useCallback(() => {
     if (ws.current?.readyState === WebSocket.OPEN) return
-    const socket = new WebSocket('ws://localhost:8000/ws')
+    // Same origin as the page: Vite proxies /ws in dev; the backend serves the app when packaged.
+    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+    const socket = new WebSocket(`${proto}://${window.location.host}/ws`)
 
     socket.onopen = () => {
       setConnected(true)

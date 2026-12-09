@@ -19,7 +19,7 @@ function controlsFor(criterion) {
 }
 
 export default function OverlayHUD({ isOverlay, onToggleOverlay }) {
-  const { deviceConnected, on } = useWs()
+  const { deviceConnected, on, send } = useWs()
   const { valuesByName, pulses, deckState } = useControllerState()
 
   const [clock, setClock] = useState(null)
@@ -34,7 +34,7 @@ export default function OverlayHUD({ isOverlay, onToggleOverlay }) {
       const criteria = d.criteria || []
       setChallenge((prev) => ({
         lesson_id: d.lesson_id,
-        name: prev?.name || `Lesson ${d.lesson_id}`,
+        name: d.title || prev?.name || `Lesson ${d.lesson_id}`,
         duration: null,
         timeLeft: null,
         criteria,
@@ -43,9 +43,6 @@ export default function OverlayHUD({ isOverlay, onToggleOverlay }) {
         setup_criteria: d.setup_criteria || [],
         setup_status: d.setup_status || {},
       }))
-      fetch(`/api/lessons/${d.lesson_id}`).then((r) => r.json()).then((lesson) => {
-        setChallenge((prev) => (prev ? { ...prev, name: lesson.name } : prev))
-      }).catch(() => {})
     })
   }, [on])
 
@@ -60,16 +57,13 @@ export default function OverlayHUD({ isOverlay, onToggleOverlay }) {
       const criteria = d.criteria || []
       setChallenge((prev) => ({
         lesson_id: d.lesson_id,
-        name: prev?.name || `Lesson ${d.lesson_id}`,
+        name: d.title || prev?.name || `Lesson ${d.lesson_id}`,
         duration: d.duration,
         timeLeft: d.duration,
         criteria,
         status: Object.fromEntries(criteria.map((c) => [c.id, false])),
         phase: 'active',
       }))
-      fetch(`/api/lessons/${d.lesson_id}`).then((r) => r.json()).then((lesson) => {
-        setChallenge((prev) => (prev ? { ...prev, name: lesson.name } : prev))
-      }).catch(() => {})
     })
   }, [on])
 
@@ -108,11 +102,34 @@ export default function OverlayHUD({ isOverlay, onToggleOverlay }) {
   }, [on, challenge])
 
   useEffect(() => {
-    return on('challenge_complete', () => {
+    const clear = () => {
       setChallenge(null)
       setFlashes({})
-    })
+    }
+    const offs = [on('challenge_complete', clear), on('challenge_aborted', clear)]
+    return () => offs.forEach((off) => off())
   }, [on])
+
+  // The overlay usually mounts mid-challenge (started from the full window), after
+  // challenge_started has fired — ask the backend for the live state.
+  useEffect(() => {
+    const off = on('challenge_state', ({ challenge: c }) => {
+      if (!c) return setChallenge(null)
+      setChallenge({
+        lesson_id: c.lesson_id,
+        name: c.title,
+        duration: c.duration,
+        timeLeft: c.time_left == null ? null : Math.ceil(c.time_left),
+        criteria: c.criteria || [],
+        status: c.criteria_status || {},
+        phase: c.phase,
+        setup_criteria: c.setup_criteria || [],
+        setup_status: c.setup_status || {},
+      })
+    })
+    send({ type: 'get_active_challenge' })
+    return off
+  }, [on, send])
 
   useEffect(() => {
     if (!challenge || challenge.phase !== 'active') return
