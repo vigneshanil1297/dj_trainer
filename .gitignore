@@ -1,0 +1,26 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/node_modules/
+
+# Build output
+dist/
+build/
+frontend/dist/
+*.spec.bak
+
+# Local data
+backend/dj_trainer.db
+*.db
+
+# Secrets / env
+.env
+*.env
+
+# OS
+.DS_Store

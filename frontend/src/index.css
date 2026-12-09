@@ -1,0 +1,157 @@
+@import '@fontsource-variable/inter/index.css';
+@import '@fontsource-variable/fraunces/index.css';
+@import '@fontsource-variable/fraunces/wght-italic.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-paper text-ink2 font-sans antialiased;
+    font-feature-settings: "ss01", "cv11";
+    font-optical-sizing: auto;
+  }
+
+  * { box-sizing: border-box; }
+
+  /* Display headings — variable serif, optical-sized */
+  h1, h2, h3, .display {
+    @apply font-serif text-ink;
+    font-feature-settings: "ss01";
+    letter-spacing: -0.02em;
+  }
+
+  ::selection { background: #0a0a0a; color: #fafaf7; }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(10,10,10,0.18); border-radius: 999px; }
+}
+
+@layer components {
+  /* Surfaces */
+  .surface       { @apply bg-paper2; }
+  .surface-card  { @apply bg-white border border-line rounded-lg; }
+  .surface-sunk  { @apply bg-paper3; }
+
+  /* Hairlines */
+  .hairline      { @apply border border-line; }
+  .hairline-b    { @apply border-b border-line; }
+  .hairline-t    { @apply border-t border-line; }
+
+  /* Cards */
+  .card {
+    @apply bg-white border border-line rounded-lg p-6;
+  }
+  .card-flat {
+    @apply bg-paper2 border border-line rounded-lg p-6;
+  }
+
+  /* Buttons */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 font-sans text-sm font-medium
+           h-10 px-4 rounded-md transition-colors duration-150 select-none;
+    letter-spacing: -0.005em;
+  }
+  .btn-primary {
+    @apply btn bg-ink text-paper hover:bg-ink2
+           disabled:bg-paper3 disabled:text-mute disabled:cursor-not-allowed;
+  }
+  .btn-secondary {
+    @apply btn bg-white text-ink border border-line hover:bg-paper2
+           disabled:text-mute disabled:cursor-not-allowed;
+  }
+  .btn-ghost {
+    @apply btn text-ink2 hover:bg-paper2;
+  }
+  .btn-danger {
+    @apply btn bg-white text-ink border border-ink hover:bg-ink hover:text-paper;
+  }
+  .btn-sm { @apply h-8 px-3 text-xs; }
+  .btn-lg { @apply h-12 px-6 text-base; }
+
+  /* Type helpers */
+  .display-1 { @apply font-serif text-ink; font-size: clamp(2.4rem, 5.5vw, 4rem); line-height: 1.02; letter-spacing: -0.035em; }
+  .display-2 { @apply font-serif text-ink; font-size: clamp(1.8rem, 3.6vw, 2.6rem); line-height: 1.08; letter-spacing: -0.025em; }
+  .display-3 { @apply font-serif text-ink; font-size: 1.5rem; line-height: 1.15; letter-spacing: -0.02em; }
+  .eyebrow   { @apply text-[11px] font-sans font-medium uppercase tracking-[0.16em] text-mute; }
+  .body      { @apply text-ink3 leading-relaxed; }
+  .small     { @apply text-sm text-mute; }
+  .num       { @apply font-mono tabular-nums; }
+
+  /* Tags / pills (mono — outline only) */
+  .tag {
+    @apply inline-flex items-center h-6 px-2.5 rounded-full text-[11px] font-medium
+           border border-line text-ink2 bg-white;
+  }
+  .tag-solid {
+    @apply tag bg-ink text-paper border-ink;
+  }
+
+  /* XP / progress */
+  .xp-bar {
+    @apply h-[3px] bg-paper3 rounded-full overflow-hidden;
+  }
+  .xp-bar-fill {
+    @apply h-full bg-ink rounded-full transition-[width] duration-700;
+  }
+
+  /* Stars (mono — filled vs outline glyph swap, no color) */
+  .star          { @apply text-lg leading-none; }
+  .star-filled   { @apply text-ink; }
+  .star-empty    { @apply text-line; }
+
+  /* Criterion rows — semantic via outline + glyph, not color */
+  .criterion-met {
+    @apply flex items-center gap-3 p-3 rounded-md bg-ink text-paper;
+  }
+  .criterion-pending {
+    @apply flex items-center gap-3 p-3 rounded-md bg-white border border-line text-ink3;
+  }
+  .criterion-failed {
+    @apply flex items-center gap-3 p-3 rounded-md bg-white border-2 border-ink text-ink;
+  }
+  .criterion-violation {
+    @apply flex items-center gap-3 p-3 rounded-md bg-white border-2 border-dashed border-ink text-ink;
+  }
+
+  .phase-badge {
+    @apply text-[10px] font-medium uppercase tracking-[0.14em] px-2 py-1 rounded-full
+           bg-white border border-line text-ink2;
+  }
+
+  /* Diagonal stripe pattern for "locked" UI */
+  .stripe-locked {
+    background-image: repeating-linear-gradient(
+      45deg,
+      rgba(10,10,10,0.04),
+      rgba(10,10,10,0.04) 4px,
+      transparent 4px,
+      transparent 10px
+    );
+  }
+}
+
+/* ─── Animations ─────────────────────────────────────────────────────────── */
+@keyframes ink-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(10,10,10,0.10); }
+  50%      { box-shadow: 0 0 0 6px rgba(10,10,10,0.04); }
+}
+.animate-ink-pulse { animation: ink-pulse 2s ease-in-out infinite; }
+
+@keyframes slide-in {
+  from { transform: translateY(8px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+.animate-slide-in { animation: slide-in 0.28s ease-out forwards; }
+
+.midi-event-row { animation: slide-in 0.18s ease-out forwards; }
+
+/* Legacy hooks kept compiling */
+.animate-pulse-glow { animation: ink-pulse 2s ease-in-out infinite; }
+.glow-primary, .glow-success { box-shadow: 0 0 0 1px rgba(10,10,10,0.10); }

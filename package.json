@@ -1,0 +1,60 @@
+{
+  "name": "dj-trainer",
+  "version": "1.0.3",
+  "description": "Gamified DJ learning app for Roland DJ-202 + Serato DJ Pro",
+  "main": "electron/main.js",
+  "scripts": {
+    "electron": "electron .",
+    "electron:dev": "NODE_ENV=development electron .",
+    "build:frontend": "cd frontend && npm run build",
+    "build:backend": ".venv/bin/pyinstaller backend.spec",
+    "build": "npm run build:frontend && npm run build:backend",
+    "dist": "npm run build && electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.djtrainer.app",
+    "productName": "DJ Trainer",
+    "directories": {
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/dj-trainer-backend",
+        "to": "dj-trainer-backend"
+      },
+      {
+        "from": "frontend/dist",
+        "to": "frontend-dist"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.music",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "title": "DJ Trainer"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "vigneshanil1297",
+      "repo": "dj_trainer"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.3"
+  }
+}
