@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useWs } from '../hooks/useWebSocket'
+import { Module, Led, Meter } from './ui'
+import { Icon, controlIcon } from './icons'
 
 const CONTROLS = [
   // ── Transport ──────────────────────────────────────────────────────────────
@@ -31,8 +33,8 @@ const CONTROLS = [
   { id: 'deck2_filter', label: 'Filter — Deck 2', group: 'Filter', icon: '~' },
 
   // ── Headphones ─────────────────────────────────────────────────────────────
-  { id: 'deck1_headphone_cue', label: 'Headphone Cue — Deck 1 (CUE below EQ)', group: 'Headphones', icon: '🎧', is_button: true },
-  { id: 'deck2_headphone_cue', label: 'Headphone Cue — Deck 2 (CUE below EQ)', group: 'Headphones', icon: '🎧', is_button: true },
+  { id: 'deck1_headphone_cue', label: 'Headphone Cue — Deck 1 (CUE below EQ)', group: 'Headphones', icon: 'HP', is_button: true },
+  { id: 'deck2_headphone_cue', label: 'Headphone Cue — Deck 2 (CUE below EQ)', group: 'Headphones', icon: 'HP', is_button: true },
 
   // ── Pitch Faders ───────────────────────────────────────────────────────────
   { id: 'deck1_pitch', label: 'Pitch Fader — Deck 1', group: 'Pitch', icon: '♩' },
@@ -163,13 +165,34 @@ const CONTROLS = [
   { id: 'deck2_shift_play',      label: 'Shift + Play (Stutter) — Deck 2',          group: 'Shift Actions', icon: '▶', is_button: true },
 ]
 
-const GROUPS = [
-  'Transport',
-  'Mixer', 'EQ', 'Filter', 'Headphones', 'Pitch',
-  'Pad Modes', 'Performance Pads', 'Loop Pads', 'Loops', 'Sampler Pads', 'Sequencer Pads',
-  'Parameters', 'FX', 'Jog Wheels',
-  'Modifiers', 'Shift Actions',
+// Tabs bundle related groups so the page fits on screen.
+const TABS = [
+  { id: 'transport', label: 'Transport', icon: 'play', groups: ['Transport'] },
+  { id: 'mixer', label: 'Mixer', icon: 'fader', groups: ['Mixer', 'EQ', 'Filter', 'Headphones', 'Pitch'] },
+  { id: 'pads', label: 'Pads', icon: 'padMode', groups: ['Pad Modes', 'Performance Pads', 'Loop Pads', 'Loops', 'Sampler Pads', 'Sequencer Pads'] },
+  { id: 'fx', label: 'FX', icon: 'fx', groups: ['FX', 'Parameters'] },
+  { id: 'jog', label: 'Jog & shift', icon: 'jog', groups: ['Jog Wheels', 'Modifiers', 'Shift Actions'] },
 ]
+
+const deckNum = (id) => { const m = id.match(/^deck([12])_/); return m ? Number(m[1]) : null }
+const splitLabel = (label) => {
+  const [name, rest] = label.split(' — ')
+  const note = rest?.match(/\((.*)\)/)?.[1]
+  return { name, note }
+}
+
+function Segmented({ value, onChange, options }) {
+  return (
+    <div className="inline-flex p-1 rounded-lg bg-chassis border border-line" role="tablist">
+      {options.map(([v, l]) => (
+        <button key={v} role="tab" aria-selected={value === v} onClick={() => onChange(v)}
+                className={`h-8 px-3.5 rounded-md text-sm font-medium transition-colors ${value === v ? 'bg-fg text-chassis' : 'text-dim hover:text-fg'}`}>
+          {l}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 export default function ControllerSetup() {
   const { send, on, deviceConnected, deviceName } = useWs()
@@ -178,6 +201,8 @@ export default function ControllerSetup() {
   const [collecting, setCollecting] = useState(false)
   const [collectPct, setCollectPct] = useState(0)
   const [lastDetected, setLastDetected] = useState(null)
+  const [tab, setTab] = useState('transport')
+  const [deck, setDeck] = useState(1)
 
   const loadMappings = () => {
     fetch('/api/mappings')
@@ -203,31 +228,25 @@ export default function ControllerSetup() {
       .catch(() => {})
   }
 
-  useEffect(() => {
-    return on('mapping_collecting', (d) => {
-      setCollecting(true)
-      setCollectPct(Math.min(100, (d.elapsed / d.window) * 100))
-    })
-  }, [on])
+  useEffect(() => on('mapping_collecting', (d) => {
+    setCollecting(true)
+    setCollectPct(Math.min(100, (d.elapsed / d.window) * 100))
+  }), [on])
 
-  useEffect(() => {
-    return on('mapping_detected', (d) => {
-      setLastDetected(d)
+  useEffect(() => on('mapping_detected', (d) => {
+    setLastDetected(d)
+    setCollecting(false)
+    setCollectPct(100)
+  }), [on])
+
+  useEffect(() => on('mapping_mode', (d) => {
+    if (!d.control_name) {
+      setMappingControl(null)
       setCollecting(false)
-      setCollectPct(100)
-    })
-  }, [on])
-
-  useEffect(() => {
-    return on('mapping_mode', (d) => {
-      if (!d.control_name) {
-        setMappingControl(null)
-        setCollecting(false)
-        setCollectPct(0)
-        loadMappings()
-      }
-    })
-  }, [on])
+      setCollectPct(0)
+      loadMappings()
+    }
+  }), [on])
 
   const startMapping = (controlId) => {
     setMappingControl(controlId)
@@ -253,53 +272,52 @@ export default function ControllerSetup() {
   const mappedCount = CONTROLS.filter((c) => mappings[c.id]).length
   const activeControl = CONTROLS.find((c) => c.id === mappingControl)
 
-  const mappingPanel = mappingControl && createPortal(
-    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-full max-w-xl px-4">
-      <div className="card border-primary/50 animate-pulse-glow space-y-4 shadow-2xl">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center text-primary animate-pulse">●</div>
-          <div>
-            <p className="font-semibold text-ink">Mapping mode active</p>
-            <p className="text-muted text-sm">
-              Control: <span className="text-primary">{activeControl?.label}</span>
-            </p>
-          </div>
-        </div>
+  const [confirmReset, setConfirmReset] = useState(false)
+  useEffect(() => {
+    if (!confirmReset) return
+    const t = setTimeout(() => setConfirmReset(false), 4000)
+    return () => clearTimeout(t)
+  }, [confirmReset])
 
-        {collecting ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-warning font-medium">
-                {activeControl?.is_button ? 'Press and release the button repeatedly…' : 'Analysing signal… keep moving it'}
-              </span>
-              <span className="text-muted font-mono">{Math.round(collectPct)}%</span>
-            </div>
-            <div className="h-2 bg-border rounded-full overflow-hidden">
-              <div
-                className="h-2 bg-warning rounded-full transition-all duration-200"
-                style={{ width: `${collectPct}%` }}
-              />
-            </div>
+  const inDeck = (c) => deckNum(c.id) == null || deckNum(c.id) === deck
+  const tabStats = (t) => {
+    const items = CONTROLS.filter((c) => t.groups.includes(c.group) && inDeck(c))
+    return [items.filter((c) => mappings[c.id]).length, items.length]
+  }
+  const current = TABS.find((t) => t.id === tab)
+
+  const mappingPanel = mappingControl && createPortal(
+    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-full max-w-xl px-4" role="status">
+      <div className="rounded-xl bg-panel2 ring-1 ring-focus p-5 shadow-2xl shadow-black/60">
+        <div className="flex items-center gap-4">
+          <Icon name={controlIcon(mappingControl)} size={36} strokeWidth={1.2} className="text-focus shrink-0" />
+          <div className="flex-1 min-w-0">
+            <p className="label text-focus flex items-center gap-2"><Led on pulse color="focus" />Mapping</p>
+            <p className="font-semibold truncate mt-0.5">{activeControl?.label}</p>
           </div>
-        ) : collectPct === 100 && lastDetected ? (
-          <div className="flex items-center gap-3 bg-surface rounded-xl p-3">
-            <span className="text-success text-xl">✓</span>
-            <p className="text-success font-medium text-sm">
-              Mapped to Ch{lastDetected.channel} {lastDetected.message_type === 'control_change' ? 'CC' : 'Note'}#{lastDetected.number}
+          {!collecting && collectPct < 100 && (
+            <button className="key-outline key-sm" onClick={cancelMapping}>Cancel</button>
+          )}
+        </div>
+        <div className="mt-4">
+          {collecting ? (
+            <>
+              <div className="flex justify-between label mb-2">
+                <span>{activeControl?.is_button ? 'Keep pressing…' : 'Listening — keep moving it'}</span>
+                <span className="num">{Math.round(collectPct)}%</span>
+              </div>
+              <Meter pct={collectPct} color="bg-focus" />
+            </>
+          ) : collectPct === 100 && lastDetected ? (
+            <p className="font-mono text-sm text-ok">
+              ✓ Mapped — Ch{lastDetected.channel} · {lastDetected.message_type === 'control_change' ? 'CC' : 'Note'} {lastDetected.number}
             </p>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between">
-            <p className="text-muted text-sm">
-              {activeControl?.is_button
-                ? 'Press the button a few times to register it…'
-                : 'Move the control slowly from one extreme to the other…'}
+          ) : (
+            <p className="body text-sm">
+              {activeControl?.is_button ? 'Press the button a few times.' : 'Move the control slowly from one end to the other.'}
             </p>
-            <button className="btn-secondary text-sm" onClick={cancelMapping}>
-              Cancel
-            </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>,
     document.body
@@ -308,108 +326,109 @@ export default function ControllerSetup() {
   return (
     <>
     {mappingPanel}
-    <div className="max-w-3xl mx-auto space-y-8 animate-slide-in">
-      <div>
-        <h1 className="text-2xl font-bold text-ink">Controller Setup</h1>
-        <p className="text-muted mt-1">
-          Map each control so the app can track your technique.
-          You only need to do this once — or re-map any control individually here.
-        </p>
-      </div>
-
-      {/* Status */}
-      <div className="card flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className={`w-3 h-3 rounded-full ${deviceConnected ? 'bg-success animate-pulse' : 'bg-muted'}`} />
-          <span className="font-medium text-ink">
-            {deviceConnected ? deviceName || 'Controller connected' : 'No controller detected'}
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-muted">{mappedCount}/{CONTROLS.length} mapped</span>
-          <button className="btn-secondary text-xs" onClick={() => loadPreset(false)}
-                  title="Fill unmapped controls from the built-in DJ-202 profile">
-            Fill from DJ-202 defaults
-          </button>
-          <button className="btn-secondary text-xs"
-                  onClick={() => window.confirm('Replace your mappings for preset controls with the DJ-202 defaults?') && loadPreset(true)}
-                  title="Replace every preset control with the built-in DJ-202 profile">
-            Reset to defaults
-          </button>
-        </div>
-      </div>
-
-      {!deviceConnected && (
-        <div className="card border-warning/30 text-center py-6">
-          <p className="text-warning font-medium">Connect your Roland DJ-202 via USB first</p>
-          <p className="text-muted text-sm mt-1">The app auto-detects it. Plug in and wait a moment.</p>
-        </div>
-      )}
-
-      {/* Control list by group */}
-      {GROUPS.map((group) => (
-        <div key={group}>
-          <h2 className="text-sm font-semibold text-muted uppercase tracking-widest mb-3">{group}</h2>
-          <div className="space-y-2">
-            {CONTROLS.filter((c) => c.group === group).map((control) => {
-              const m = mappings[control.id]
-              const isActive = mappingControl === control.id
-              return (
-                <div
-                  key={control.id}
-                  className={`card flex items-center gap-4 transition-all ${
-                    isActive ? 'border-primary/50' : m ? 'border-success/20' : ''
-                  }`}
-                >
-                  <div className="w-8 h-8 rounded-lg bg-surface flex items-center justify-center text-sm font-bold text-muted shrink-0">
-                    {control.icon}
-                  </div>
-                  <div className="flex-1">
-                    <p className="font-medium text-ink">{control.label}</p>
-                    {m ? (
-                      <p className="text-xs text-success font-mono">
-                        Ch{m.midi_channel} · {m.midi_type === 'control_change' ? 'CC' : 'Note'}#{m.midi_number}
-                      </p>
-                    ) : (
-                      <p className="text-xs text-muted">Not mapped</p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {m && (
-                      <button
-                        className="text-sm px-3 py-1.5 rounded-lg border border-border text-muted hover:border-secondary/40 hover:text-secondary transition-colors"
-                        onClick={() => removeMapping(control.id)}
-                        disabled={!!mappingControl}
-                        title="Remove mapping"
-                      >
-                        Remove
-                      </button>
-                    )}
-                    <button
-                      className={`text-sm px-4 py-1.5 rounded-lg border transition-colors ${
-                        m
-                          ? 'border-border text-muted hover:border-primary/40 hover:text-primary'
-                          : 'border-primary/40 text-primary hover:bg-primary/10'
-                      }`}
-                      onClick={() => startMapping(control.id)}
-                      disabled={!!mappingControl && !isActive}
-                    >
-                      {m ? 'Remap' : 'Map'}
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
+    <div className="flex flex-col gap-3 animate-slide-in">
+      <Module tag="Controller setup">
+        <div className="flex flex-wrap items-end gap-x-10 gap-y-4">
+          <div className="mr-auto">
+            <h1 className="h-display">Mappings</h1>
+            <p className="body mt-2 max-w-xl text-sm">
+              The DJ-202 defaults cover most controls. Map or edit any control here.
+            </p>
+          </div>
+          <div className="min-w-[200px]">
+            <div className="flex items-center gap-2 label">
+              <Led on={deviceConnected} pulse />
+              <span className="truncate">{deviceConnected ? deviceName || 'Controller connected' : 'No controller'}</span>
+            </div>
+            <div className="readout text-5xl mt-2">{mappedCount}<span className="text-dim text-2xl">/{CONTROLS.length}</span></div>
+            <Meter pct={(mappedCount / CONTROLS.length) * 100} className="mt-2" color={mappedCount === CONTROLS.length ? 'bg-ok' : 'bg-fg'} />
+          </div>
+          <div className="flex flex-col gap-2">
+            <button className="key-outline key-sm" onClick={() => loadPreset(false)} title="Fill unmapped controls from the built-in DJ-202 profile">
+              Fill from defaults
+            </button>
+            <button
+              className={`key-sm ${confirmReset ? 'key bg-bad text-chassis' : 'key-ghost'}`}
+              onClick={() => (confirmReset ? (loadPreset(true), setConfirmReset(false)) : setConfirmReset(true))}
+              title="Replace every preset control with the built-in DJ-202 profile"
+            >
+              {confirmReset ? 'Click again to replace' : 'Reset to defaults'}
+            </button>
           </div>
         </div>
-      ))}
+      </Module>
 
-      {mappedCount === CONTROLS.length && (
-        <div className="card border-success/30 text-center py-6 glow-success">
-          <p className="text-success text-lg font-bold">All controls mapped!</p>
-          <p className="text-muted text-sm mt-1">The app can now score all techniques accurately.</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Control groups">
+          {TABS.map((t) => {
+            const [m, n] = tabStats(t)
+            const on = tab === t.id
+            return (
+              <button key={t.id} role="tab" aria-selected={on} onClick={() => setTab(t.id)}
+                      className={`h-11 pl-3 pr-4 rounded-lg flex items-center gap-2.5 text-sm font-medium transition-colors border ${
+                        on ? 'bg-panel2 border-line2 text-fg' : 'border-transparent text-dim hover:text-fg hover:bg-panel'}`}>
+                <Icon name={t.icon} size={20} />
+                {t.label}
+                <span className={`num text-micro ${m === n ? 'text-ok' : 'text-dim'}`}>{m}/{n}</span>
+              </button>
+            )
+          })}
         </div>
-      )}
+        <div className="ml-auto">
+          <Segmented value={deck} onChange={setDeck} options={[[1, 'Deck 1'], [2, 'Deck 2']]} />
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        {current.groups.map((group) => {
+          const items = CONTROLS.filter((c) => c.group === group && inDeck(c))
+          if (!items.length) return null
+          const groupMapped = items.filter((c) => mappings[c.id]).length
+          return (
+            <Module key={group} tag={group} right={`${groupMapped}/${items.length}`}>
+              <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {items.map((control) => {
+                  const m = mappings[control.id]
+                  const isActive = mappingControl === control.id
+                  const { name, note } = splitLabel(control.label)
+                  return (
+                    <li key={control.id}
+                        className={`group min-w-0 flex items-center gap-3.5 rounded-lg px-3.5 py-3 bg-panel2 ${isActive ? 'ring-1 ring-focus' : ''}`}>
+                      <Icon name={controlIcon(control.id)} size={32} strokeWidth={1.25} className={`shrink-0 ${m ? 'text-fg' : 'text-faint'}`} />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium truncate" title={control.label}>{name}</p>
+                        <p className="font-mono text-micro truncate mt-0.5">
+                          {m ? (
+                            <span className="text-ok">CH{m.midi_channel} · {m.midi_type === 'control_change' ? 'CC' : 'NOTE'} {m.midi_number}</span>
+                          ) : (
+                            <span className="text-dim">Not mapped{note ? ` · ${note}` : ''}</span>
+                          )}
+                        </p>
+                      </div>
+                      {m ? (
+                        <div className="flex shrink-0 -mr-1.5">
+                          <button className="key-icon w-8 h-8" onClick={() => startMapping(control.id)} disabled={!!mappingControl && !isActive}
+                                  aria-label={`Edit mapping for ${control.label}`} title="Remap">
+                            <Icon name="pencil" size={16} />
+                          </button>
+                          <button className="key-icon w-8 h-8 hover:text-bad" onClick={() => removeMapping(control.id)} disabled={!!mappingControl}
+                                  aria-label={`Remove mapping for ${control.label}`} title="Remove mapping">
+                            <Icon name="close" size={15} />
+                          </button>
+                        </div>
+                      ) : (
+                        <button className="key-accent key-sm shrink-0" onClick={() => startMapping(control.id)} disabled={!!mappingControl && !isActive}>
+                          Map
+                        </button>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </Module>
+          )
+        })}
+      </div>
     </div>
     </>
   )

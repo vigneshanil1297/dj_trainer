@@ -38,9 +38,9 @@ export default function App() {
         {isOverlay ? (
           <OverlayHUD isOverlay={isOverlay} onToggleOverlay={setIsOverlay} />
         ) : (
-          <div className="min-h-screen bg-bg flex flex-col">
+          <div className="min-h-screen bg-chassis flex flex-col">
             <Navbar isOverlay={isOverlay} onToggleOverlay={setIsOverlay} />
-            <main className="flex-1 max-w-6xl mx-auto w-full px-4 py-8">
+            <main className="flex-1 min-h-0 max-w-[1400px] mx-auto w-full px-6 py-5">
               <Routes>
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/lessons" element={<LessonBrowser />} />

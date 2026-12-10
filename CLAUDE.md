@@ -10,7 +10,7 @@ Gamified DJ trainer for a **Roland DJ-202** + **Serato DJ Pro**. Runs alongside 
 
 ```bash
 bash start.sh                       # dev: venv + FastAPI :8000 (--reload) + Vite :5173, opens Chrome
-.venv/bin/pytest                    # 127 tests: scoring, clock, mapping, DB, lessons, API/WebSocket
+.venv/bin/pytest                    # 131 tests: scoring, clock, mapping, DB, lessons, API/WebSocket
 .venv/bin/pip install -r requirements-dev.txt   # pytest + httpx (first time)
 cd frontend && npm run build        # frontend build check
 .venv/bin/pyinstaller --noconfirm backend.spec  # frozen backend → dist/dj-trainer-backend
@@ -19,7 +19,7 @@ bash release.sh [patch|minor|major] # bump, rebuild everything, publish DMG to G
 bash debug-app.sh                   # run installed app with logs → /tmp/dj-trainer.log
 ```
 
-Dev without hardware: run the backend with `DJ_TRAINER_DEV=1` (enables `POST /api/dev/midi` `{control_name|channel,message_type,number, value}` and `POST /api/dev/clock` `{bpm|null}`), `DJ_TRAINER_NO_MIDI=1` (no device threads), `DJ_TRAINER_DB=/path.db` (scratch DB — also honoured by frozen builds).
+Dev without hardware: run the backend with `DJ_TRAINER_DEV=1` (enables `POST /api/dev/midi` `{control_name|channel,message_type,number, value}` and `POST /api/dev/clock` `{bpm|null}`), `DJ_TRAINER_NO_MIDI=1` (no device threads; `/api/dev/clock` still broadcasts), `DJ_TRAINER_DB=/path.db` (scratch DB — also honoured by frozen builds).
 
 Git: local repo initialised 2026-12-09 (no remote pushed). Release publishing to `vigneshanil1297/dj_trainer` Releases is separate from source.
 
@@ -41,6 +41,9 @@ frontend/src/
   hooks/useControllerState.js  pad-mode state machine + per-control values (MidiMonitor + wireframe)
   components/       Dashboard, LessonBrowser (skill tree), LessonDetail, PracticeMode (incl. calibration),
                     MidiMonitor, ControllerSetup, OverlayHUD, DJ202Wireframe, Navbar, WindowControls
+  components/ui.jsx Module (numbered "01 — TAG" panel), Led, Stars, Meter, ControlGlyph, control naming helpers
+  components/BeatGrid.jsx  4-bar lane grid (moves as ✓/OFF/NEXT markers, snapped to cells) + useBeatClock
+  components/icons.jsx, TheoryArt.jsx  icon set; per-lesson theory illustrations
 electron/main.js    Picks a free port (8000+), spawns backend, loads http://localhost:PORT/, overlay IPC,
                     auto-updater, backend-crash dialog with restart
 tests/              pytest suite; tests/golden.py plays the ideal run of any lesson
@@ -48,16 +51,31 @@ tests/              pytest suite; tests/golden.py plays the ideal run of any les
 
 Backend serves the built frontend via `StaticFiles` when `FRONTEND_DIST_PATH` is set (packaged). In dev, Vite proxies `/api` and `/ws` to :8000.
 
+## UI system ("mono hardware")
+
+Black & white modular panels; colour only carries meaning: **focus** mellow blue = do this / next / open / XP progress, **ok** green = met / mastery (3 dots, 90+ scores), **bad** red = penalty / off-grid / low time. Use colour sparingly — progress cells stay white. Surfaces step up by priority: `chassis` < `tone="sunk"` < panel < `tone="raised"` < `tone="invert"` (white hero). White (`accent` token) is the primary-action colour; one white `tone="invert"` hero module per screen. Decks are not colour-coded (`deckColor()` returns fg). Tokens in `tailwind.config.js` (`chassis`, `panel/2/3`, `line/2`, `fg`, `dim`, `faint`, `focus`, `ok`, `bad`) + a custom type scale (`text-micro` 11 … `text-7xl` 84); SVG mirrors them in `ui.jsx` `COLORS`. Fonts bundled: Geist (UI, light-weight readouts) + Geist Mono (`.label` = mono 11px uppercase). Don't name a colour `base`. `.readout` inherits colour (works on invert modules). A `Module` with a tag renders the tag as its first child — if the module is a flex *row*, wrap content in an inner div. After changing `tailwind.config.js`, restart Vite (dev server caches it).
+
+- `icons.jsx`: 24px line icon set — `Icon`, `LessonIcon` (`LESSON_ICONS` per lesson id), `controlIcon(controlId)`.
+- `TheoryArt.jsx`: one illustration per lesson (`ART` map) — automation lanes or a bespoke diagram (spectrum, crossfader curves, waveform cues/loop, phrase grid…).
+- Skill tree: one band per phase, lessons placed by in-phase depth pushed as-late-as-possible; connectors route only through column/band gaps.
+- Home "Begin lesson" goes straight to `/practice/:id` (ready state); the lesson overview stays reachable from there.
+- Active challenge: compact Now/Time/Score strip; Steps spans the right column; the current control's glyph sits beside the wireframe.
+- Live screens (practice ready/setup/active, dashboard) fit one viewport on desktop (`lg:h-[calc(100vh-96px)]`); `DJ202Wireframe fill` grows to its flex parent.
+- Lesson page: right column (Start + Steps) is sticky. Setup page: tabs (Transport/Mixer/Pads/FX/Jog & shift) × Deck 1/2 switch.
+
 ## Runtime model
 
 - **Threads:** MIDI and clock listeners run on their own threads; WebSocket handlers + `ticker()` on the event loop. All challenge/mapping globals in `main.py` are guarded by `state_lock` (RLock). `emit()` broadcasts safely from any thread.
 - **ticker()** (every 0.2 s): closes mapping windows and ends timed-out challenges even when no MIDI arrives; confirms pending center order-violations.
 - **finish_challenge()** pops the session under the lock first → a challenge is scored/persisted exactly once.
 - **abort_challenge()** discards without recording (setup Cancel, navigating away).
+- **`GET /api/attempts?limit=`**: recent finished challenges (newest first, feedback decoded, + lesson `title`) — for history/visual results.
+- **criterion_met** carries `control`, `beats` (clock position or null), `elapsed`, `bpm`, `timing`, `score`; `violation` carries `score`; `challenge_state` carries `elapsed`, `score`, `met` — this is what places markers on the beat grid.
+- Packaged frontend is served by `SPAStaticFiles` (unknown non-API paths → `index.html`) so a reload on `/lessons/9` works.
 - **challenge_state**: sent on every WS connect and on `get_active_challenge`; also `GET /api/challenge/active`. PracticeMode and OverlayHUD hydrate from it (overlay mounts mid-challenge).
 
-WS messages client→server: `start_challenge`, `end_challenge` (score now), `abort_challenge`, `get_active_challenge`, `start_mapping`, `cancel_mapping`, `complete_calibration`, `get_state`.
-Server→client: `device_status`, `stats`, `clock_state`, `midi_event` (+`control_name`), `challenge_setup`, `setup_criterion_met`, `challenge_started` (+`title`), `criterion_met`, `violation` (+`control`), `challenge_complete`, `challenge_aborted`, `challenge_error`, `challenge_state`, `mapping_mode`, `mapping_collecting`, `mapping_detected`, `calibration_incomplete`.
+WS messages client→server: `start_challenge`, `end_challenge` (score now), `abort_challenge`, `get_active_challenge`, `get_control_state`, `start_mapping`, `cancel_mapping`, `complete_calibration`, `get_state`.
+Server→client: `device_status`, `stats`, `clock_state`, `midi_event` (+`control_name`), `challenge_setup`, `setup_criterion_met`, `challenge_started` (+`title`), `criterion_met`, `violation` (+`control`), `challenge_complete`, `challenge_aborted`, `challenge_error`, `challenge_state`, `control_state` (`values`/`toggles` per named control — sent on connect; seeds `useControllerState` so the overlay draws real positions), `mapping_mode`, `mapping_collecting`, `mapping_detected`, `calibration_incomplete`.
 
 ## Mapping & calibration
 

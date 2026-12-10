@@ -105,7 +105,7 @@ function applyMidiToDeckState(prev, cn, value) {
 // pulses        — Date.now() per control_name on most recent event (for glow effect)
 // onEvent       — register a raw midi_event callback (forwarded from ws)
 export function useControllerState({ paused = false } = {}) {
-  const { on } = useWs()
+  const { on, send } = useWs()
   const [valuesByName, setValuesByName] = useState({})
   const [valuesByLabel, setValuesByLabel] = useState({})
   const [deckState, setDeckState] = useState({ d1: mkDeck(1), d2: mkDeck(2) })
@@ -114,6 +114,25 @@ export function useControllerState({ paused = false } = {}) {
   const pausedRef = useRef(paused)
 
   useEffect(() => { pausedRef.current = paused }, [paused])
+
+  // Seed current positions from the backend so faders/knobs draw where they are
+  // now, not at zero, when a view mounts mid-session (overlay, monitor). Live
+  // events received since mount win over the snapshot.
+  useEffect(() => {
+    const off = on('control_state', ({ values = {}, toggles = {} }) => {
+      setValuesByName((s) => ({ ...values, ...s }))
+      setButtonState((s) => {
+        const seeded = Object.fromEntries(
+          Object.entries(toggles)
+            .filter(([name]) => !DECK_HANDLED.has(name))
+            .map(([name, isOn]) => [name, { on: isOn, lastPress: 0, count: 0 }]),
+        )
+        return { ...seeded, ...s }
+      })
+    })
+    send({ type: 'get_control_state' })
+    return off
+  }, [on, send])
 
   useEffect(() => {
     return on('midi_event', (d) => {

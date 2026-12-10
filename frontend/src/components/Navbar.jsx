@@ -1,111 +1,83 @@
-import { Link, useLocation } from 'react-router-dom'
+import { NavLink, Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { useWs } from '../hooks/useWebSocket'
 import WindowControls from './WindowControls'
+import { Led } from './ui'
 
 const XP_PER_LEVEL = 500
-
-function levelProgress(xp) {
-  const level = Math.max(1, Math.floor(xp / XP_PER_LEVEL) + 1)
-  const levelXp = (level - 1) * XP_PER_LEVEL
-  const pct = Math.min(100, ((xp - levelXp) / XP_PER_LEVEL) * 100)
-  return { level, pct }
-}
-
 const nodrag = { WebkitAppRegion: 'no-drag' }
 
+const NAV = [
+  { to: '/', label: 'Home', end: true },
+  { to: '/lessons', label: 'Skill tree' },
+  { to: '/setup', label: 'Setup' },
+  { to: '/midi', label: 'Monitor' },
+]
+
+export function Logo({ size = 28 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 28 28" aria-hidden="true">
+      <circle cx="14" cy="14" r="12.5" fill="none" stroke="#F2F2F0" strokeWidth="1.5" />
+      <circle cx="14" cy="14" r="7.5" fill="none" stroke="#F2F2F0" strokeWidth="1" opacity=".45" />
+      <circle cx="14" cy="14" r="3" fill="#F2F2F0" />
+      <path d="M14 1.5v5" stroke="#F2F2F0" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 export default function Navbar({ isOverlay, onToggleOverlay }) {
-  const location = useLocation()
   const { deviceConnected, deviceName, on } = useWs()
-  const [stats, setStats] = useState({ total_xp: 0, level: 1 })
+  const [stats, setStats] = useState({ total_xp: 0 })
 
   useEffect(() => {
     fetch('/api/stats').then((r) => r.json()).then(setStats).catch(() => {})
   }, [])
+  useEffect(() => on('stats', setStats), [on])
+  useEffect(() => on('challenge_complete', (d) => {
+    if (d.total_xp != null) setStats((s) => ({ ...s, total_xp: d.total_xp, level: d.level }))
+  }), [on])
 
-  useEffect(() => on('stats', (d) => setStats(d)), [on])
-
-  useEffect(() => {
-    return on('challenge_complete', (d) => {
-      setStats((s) => ({ ...s, total_xp: d.total_xp, level: d.level }))
-    })
-  }, [on])
-
-  const { level, pct } = levelProgress(stats.total_xp || 0)
-
-  const nav = [
-    { to: '/', label: 'Home' },
-    { to: '/lessons', label: 'Tree' },
-    { to: '/setup', label: 'Setup' },
-    { to: '/midi', label: 'MIDI' },
-  ]
+  const xp = stats.total_xp || 0
+  const level = Math.floor(xp / XP_PER_LEVEL) + 1
+  const pct = ((xp % XP_PER_LEVEL) / XP_PER_LEVEL) * 100
 
   return (
-    <nav
-      className="bg-paper/85 hairline-b sticky top-0 z-50 backdrop-blur"
-      style={{ WebkitAppRegion: 'drag' }}
-    >
-      <div className="max-w-6xl mx-auto px-6 h-14 flex items-center justify-between gap-6">
-        {/* Logo */}
-        <Link to="/" style={nodrag} className="flex items-center gap-2.5 shrink-0">
-          <div className="w-7 h-7 bg-ink rounded-md flex items-center justify-center">
-            <span className="font-serif text-paper text-[13px] leading-none italic">d</span>
-          </div>
-          {!isOverlay && (
-            <span className="font-serif text-ink text-[15px] tracking-tightest leading-none">
-              DJ Trainer
-            </span>
-          )}
+    <nav className="sticky top-0 z-40 bg-chassis/90 backdrop-blur border-b border-line" style={{ WebkitAppRegion: 'drag' }}>
+      <div className="max-w-[1400px] mx-auto px-6 h-14 flex items-center gap-6">
+        <Link to="/" style={nodrag} className="flex items-center gap-2.5 shrink-0" aria-label="DJ Trainer home">
+          <Logo />
+          <span className="text-base font-semibold tracking-[-0.02em]">DJ Trainer</span>
         </Link>
 
-        {/* Nav */}
-        {!isOverlay && (
-          <div className="flex items-center gap-0.5" style={nodrag}>
-            {nav.map(({ to, label }) => (
-              <Link
-                key={to}
-                to={to}
-                className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition-colors ${
-                  location.pathname === to
-                    ? 'bg-ink text-paper'
-                    : 'text-ink2 hover:bg-paper2'
-                }`}
-              >
-                {label}
-              </Link>
-            ))}
-          </div>
-        )}
+        <div className="flex items-center gap-1.5" style={nodrag}>
+          {NAV.map(({ to, label, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              className={({ isActive }) =>
+                `text-sm font-medium h-8 px-3.5 rounded-md flex items-center transition-colors ${
+                  isActive ? 'bg-fg text-chassis' : 'text-dim hover:text-fg hover:bg-panel2'
+                }`
+              }
+            >
+              {label}
+            </NavLink>
+          ))}
+        </div>
 
-        {/* Right */}
-        <div className="flex items-center gap-4 shrink-0 ml-auto" style={nodrag}>
-          <div className="flex items-center gap-2">
-            <div
-              className={`w-1.5 h-1.5 rounded-full ${
-                deviceConnected ? 'bg-ink animate-ink-pulse' : 'bg-line'
-              }`}
-            />
-            {!isOverlay && (
-              <span className="text-[11px] text-mute hidden sm:block">
-                {deviceConnected ? deviceName || 'Controller' : 'No device'}
-              </span>
-            )}
-          </div>
-
-          {!isOverlay && (
-            <div className="flex items-center gap-3">
-              <div className="text-right">
-                <div className="text-[10px] uppercase tracking-[0.14em] text-mute leading-none">L{level}</div>
-                <div className="text-[11px] text-ink2 num leading-none mt-0.5">{stats.total_xp || 0}</div>
-              </div>
-              <div className="w-14">
-                <div className="xp-bar">
-                  <div className="xp-bar-fill" style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-            </div>
-          )}
-
+        <div className="ml-auto flex items-center gap-5 shrink-0" style={nodrag}>
+          <span className="hidden md:flex items-center gap-2 label">
+            <Led on={deviceConnected} pulse />
+            {deviceConnected ? deviceName || 'Controller' : 'No device'}
+          </span>
+          <span className="hidden sm:flex items-center gap-2.5 font-mono text-micro text-dim" title={`${xp} XP total`}>
+            <span className="text-fg">LV {String(level).padStart(2, '0')}</span>
+            <span className="w-14 h-1.5 bg-panel3 rounded-full overflow-hidden" aria-hidden="true">
+              <span className="block h-full bg-focus rounded-full" style={{ width: `${pct}%` }} />
+            </span>
+            <span className="num">{xp.toLocaleString()} XP</span>
+          </span>
           <WindowControls isOverlay={isOverlay} onToggleOverlay={onToggleOverlay} />
         </div>
       </div>
