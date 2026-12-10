@@ -188,3 +188,48 @@ def test_skill_tree_and_lessons_agree_on_locks(client):
     lessons = {l["id"]: l for l in client.get("/api/lessons").json()}
     for lid, node in tree.items():
         assert (node["state"] == "locked") == (lessons[lid]["locked"] and node["stars"] == 0), lid
+
+
+def test_new_socket_gets_control_positions(client):
+    midi(client, "crossfader", 64)
+    midi(client, "deck1_channel_fader", 120)
+    with client.websocket_connect("/ws") as ws:
+        snap = recv_until(ws, "control_state")
+        assert snap["values"]["crossfader"] == 64 and snap["values"]["deck1_channel_fader"] == 120
+        midi(client, "crossfader", 3)
+        ws.send_json({"type": "get_control_state"})
+        assert recv_until(ws, "control_state")["values"]["crossfader"] == 3
+
+
+def test_attempts_history(client):
+    db.record_attempt(2, 80, 2, 50, feedback=[{"criterion_id": "x", "met": True}])
+    db.record_attempt(2, 95, 3, 50)
+    rows = client.get("/api/attempts?limit=5").json()
+    assert [r["score"] for r in rows] == [95, 80]
+    assert rows[0]["title"] == "The Crossfader"
+    assert rows[1]["feedback"][0]["criterion_id"] == "x"
+
+
+def test_criterion_met_carries_grid_position(client):
+    unlock_through(2)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "start_challenge", "lesson_id": 2})
+        recv_until(ws, "challenge_started")
+        sweep(client, "crossfader", 64, 0)
+        met = recv_until(ws, "criterion_met")
+        assert met["control"] == "crossfader" and met["elapsed"] >= 0 and "score" in met
+        assert met["beats"] is None  # no clock running in tests
+        ws.send_json({"type": "get_active_challenge"})
+        snap = recv_until(ws, "challenge_state")["challenge"]
+        assert met["criterion_id"] in snap["met"] and snap["elapsed"] >= 0
+
+
+def test_spa_fallback_serves_index_for_client_routes(tmp_path):
+    (tmp_path / "index.html").write_text("<html>app</html>")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient as TC
+    app = FastAPI()
+    app.mount("/", main.SPAStaticFiles(directory=str(tmp_path), html=True))
+    c = TC(app)
+    assert c.get("/lessons/9").text == "<html>app</html>"
+    assert c.get("/api/nope").status_code == 404

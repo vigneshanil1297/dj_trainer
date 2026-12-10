@@ -231,6 +231,25 @@ def get_stats() -> dict:
         return dict(row) if row else {}
 
 
+def get_recent_attempts(limit: int = 20) -> list[dict]:
+    """Most recent finished challenges, newest first (feedback JSON decoded)."""
+    import json
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, lesson_id, score, stars, xp_earned, feedback, attempted_at "
+            "FROM challenge_attempts ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["feedback"] = json.loads(d["feedback"] or "[]")
+        except ValueError:
+            d["feedback"] = []
+        out.append(d)
+    return out
+
+
 def get_all_progress() -> dict:
     with get_db() as conn:
         rows = conn.execute("SELECT * FROM user_progress").fetchall()

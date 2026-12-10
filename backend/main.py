@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel
 
 from .clock_listener import ClockListener
@@ -17,6 +18,7 @@ from .database import (
     get_all_mappings,
     get_all_progress,
     get_progress,
+    get_recent_attempts,
     get_stats,
     init_db,
     record_attempt,
@@ -181,7 +183,30 @@ def challenge_snapshot() -> dict | None:
             "criteria_status": dict(s.criteria_status),
             "setup_criteria": lesson["challenge"].get("setup", []),
             "setup_status": s.setup_status,
+            "elapsed": round(time.time() - s._timer_start, 3) if s._timer_start else None,
+            "score": s.get_score(),
+            "met": {cid: {"beats": i.get("beats"),
+                          "elapsed": round(i["time"] - s._timer_start, 3) if s._timer_start else None}
+                    for cid, i in s.met_info.items()},
         }
+
+
+def _met_payload(s: ChallengeSession, c: dict) -> dict:
+    """criterion_met + where it landed, so the UI can place it on the beat grid.
+    `beats` is the clock position (None without a clock); `elapsed` is seconds since
+    the timer started, for an estimated position when no clock is running."""
+    info = s.met_info.get(c["id"], {})
+    return {
+        "type": "criterion_met",
+        "criterion_id": c["id"],
+        "description": c["description"],
+        "control": c.get("control"),
+        "beats": info.get("beats"),
+        "elapsed": round(info["time"] - s._timer_start, 3) if info.get("time") and s._timer_start else None,
+        "bpm": s.last_bpm,
+        "timing": s._timing_result(c),
+        "score": s.get_score(),
+    }
 
 
 def _started_payload(lesson_id: int) -> dict:
@@ -278,10 +303,10 @@ def _score_event(event: dict):
         return False
 
     for c in s.process_event(event, clock=clock_listener.get_position()):
-        emit({"type": "criterion_met", "criterion_id": c["id"], "description": c["description"]})
+        emit(_met_payload(s, c))
     for v in s.drain_violations():
         emit({"type": "violation", "description": v["description"], "deduction": v["deduction"],
-              "control": v.get("control")})
+              "control": v.get("control"), "score": s.get_score()})
     if s.is_complete():
         return "complete"
     if s.is_timed_out(_duration(lid)):
@@ -348,6 +373,13 @@ def missing_required_controls() -> list[str]:
     return sorted(REQUIRED_CONTROLS - mapped)
 
 
+def control_state_payload() -> dict:
+    """Last value per named control + button toggles, so a fresh view (overlay,
+    MIDI monitor) can draw current fader/knob positions before anything moves."""
+    with state_lock:
+        return {"type": "control_state", "values": dict(control_state), "toggles": dict(toggle_state)}
+
+
 # ─── MIDI callbacks ──────────────────────────────────────────────────────────
 
 def on_clock_event(event: dict):
@@ -406,7 +438,8 @@ async def ticker():
                     s.tick()
                     for v in s.drain_violations():
                         emit({"type": "violation", "description": v["description"],
-                              "deduction": v["deduction"], "control": v.get("control")})
+                              "deduction": v["deduction"], "control": v.get("control"),
+                              "score": s.get_score()})
                     if s.is_timed_out(_duration(active_challenge_lesson_id)):
                         timed_out = True
             if timed_out:
@@ -430,6 +463,8 @@ async def lifespan(app: FastAPI):
         midi_listener.add_callback(on_midi_event)
         midi_listener.start()
         clock_listener.start(on_clock_event)
+    else:
+        clock_listener.attach(on_clock_event)  # so /api/dev/clock still broadcasts
     tick = asyncio.create_task(ticker())
     logger.info("DJ Trainer backend started")
     yield
@@ -511,12 +546,20 @@ def get_lesson(lesson_id: int):
         raise HTTPException(status_code=404, detail="not found")
     unlocks = unlock_info(get_all_progress())
     return {**lesson, "progress": _progress_row(get_progress(lesson_id) or {}),
-            "locked": not unlocks[lesson_id]["unlocked"]}
+            "locked": not unlocks[lesson_id]["unlocked"],
+            "unlock_threshold": unlocks[lesson_id]["threshold"]}
 
 
 @api.get("/stats")
 def get_user_stats():
     return get_stats()
+
+
+@api.get("/attempts")
+def get_attempts(limit: int = 20):
+    limit = max(1, min(limit, 200))
+    return [{**a, "title": LESSON_BY_ID.get(a["lesson_id"], {}).get("title")}
+            for a in get_recent_attempts(limit)]
 
 
 @api.get("/mappings")
@@ -617,6 +660,7 @@ async def websocket_endpoint(ws: WebSocket):
         await ws.send_json({"type": "stats", **get_stats()})
         await ws.send_json({"type": "clock_state", **clock_listener.get_state()})
         await ws.send_json({"type": "challenge_state", "challenge": challenge_snapshot()})
+        await ws.send_json(control_state_payload())
 
         while True:
             data = await ws.receive_json()
@@ -632,6 +676,9 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type == "abort_challenge":
                 abort_challenge()
+
+            elif msg_type == "get_control_state":
+                await ws.send_json(control_state_payload())
 
             elif msg_type == "get_active_challenge":
                 await ws.send_json({"type": "challenge_state", "challenge": challenge_snapshot()})
@@ -673,5 +720,18 @@ async def websocket_endpoint(ws: WebSocket):
 app.include_router(api)
 
 _frontend_dist = os.environ.get("FRONTEND_DIST_PATH")
+class SPAStaticFiles(StaticFiles):
+    """Serve index.html for unknown paths so client-side routes (/lessons/9, …)
+    survive a reload instead of 404ing."""
+
+    async def get_response(self, path, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or path.startswith(("api/", "ws")):
+                raise
+            return await super().get_response("index.html", scope)
+
+
 if _frontend_dist and os.path.isdir(_frontend_dist):
-    app.mount("/", StaticFiles(directory=_frontend_dist, html=True), name="frontend")
+    app.mount("/", SPAStaticFiles(directory=_frontend_dist, html=True), name="frontend")

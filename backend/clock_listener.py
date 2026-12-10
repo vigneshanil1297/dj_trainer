@@ -40,6 +40,10 @@ class ClockListener:
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
+    def attach(self, callback):
+        """Set the state callback without opening any port (simulation-only runs)."""
+        self._callback = callback
+
     def start(self, callback):
         self._callback = callback
         self._stop_event.clear()
