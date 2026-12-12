@@ -1,6 +1,6 @@
 {
   "name": "dj-trainer",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Gamified DJ learning app for Roland DJ-202 + Serato DJ Pro",
   "main": "electron/main.js",
   "scripts": {

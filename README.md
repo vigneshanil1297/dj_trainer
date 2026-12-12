@@ -4,6 +4,12 @@ A gamified DJ teacher that watches your hands. Plug in a **Roland DJ-202**, open
 
 <!-- TODO: overlay GIF — record the overlay HUD on top of Serato during a bass swap -->
 
+## Download
+
+**[Download the latest macOS build](https://github.com/vigneshanil1297/dj_trainer/releases/latest)** (Apple Silicon, `.dmg`).
+
+The app is unsigned, so macOS blocks the first launch. Open it once with right-click › **Open**, or run `xattr -dr com.apple.quarantine "/Applications/DJ Trainer.app"`. Installed copies update themselves from GitHub Releases.
+
 ## What it does
 
 - **28 lessons in a skill tree.** They run from "what is a crossfader" to a two-transition live-set capstone, across 7 phases. Lessons unlock with bronze/silver/gold mastery, and the boss lesson at the end of each phase needs silver on its prerequisites.
